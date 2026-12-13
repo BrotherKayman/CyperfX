@@ -1,0 +1,54 @@
+name: CyperfX Premium Storage CI
+
+on:
+  pull_request:
+    paths:
+      - "Version 2/**"
+      - ".github/workflows/cyperfx-storage-ci.yml"
+  push:
+    branches:
+      - main
+      - feature/local-storage-intelligence
+    paths:
+      - "Version 2/**"
+      - ".github/workflows/cyperfx-storage-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-build-and-test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: "Version 2"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: "Version 2/package-lock.json"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      - name: TypeScript and Vite production build
+        run: npm run build
+
+      - name: Rust formatting check
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Rust Premium feature tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --features premium-storage
+
+      - name: Tauri Windows Premium compile
+        run: npm run tauri -- build --no-bundle --features premium-storage
