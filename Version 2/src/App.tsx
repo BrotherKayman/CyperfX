@@ -64,7 +64,7 @@ export default function App() {
     (category === "all" ||
       (category === "duplicates" && file.flags.includes("duplicate")) ||
       (category === "large" && file.flags.includes("large-file")) ||
-      (category === "review" && file.flags.some(flag => flag.endsWith("-review") || flag === "duplicate")) ||
+      (category === "review" && file.flags.includes("review-candidate")) ||
       file.category === category) &&
     (file.name.toLowerCase().includes(query.toLowerCase()) || file.path.toLowerCase().includes(query.toLowerCase()))
   ), [scan, category, query]);
@@ -154,7 +154,7 @@ function StorageView(props:{premium:boolean;scan:StorageScan|null;scanError:stri
       </section>
       <section className="category-strip">
         {(["all","duplicates","large","review","document","media","archive","installer","temporary","other"] as const).map((c)=>{
-          const count = c==="all" ? scan.files.length : c==="duplicates" ? scan.summary.duplicateFiles : c==="large" ? scan.summary.largeFiles : c==="review" ? scan.files.filter(f=>f.flags.some(flag=>flag.endsWith("-review")||flag==="duplicate")).length : scan.files.filter(f=>f.category===c).length;
+          const count = c==="all" ? scan.files.length : c==="duplicates" ? scan.summary.duplicateFiles : c==="large" ? scan.summary.largeFiles : c==="review" ? scan.summary.reviewCandidates : scan.files.filter(f=>f.category===c).length;
           const label = c==="all" ? "All files" : c==="large" ? "Large files" : c==="review" ? "Review candidates" : c==="duplicates" ? "Duplicates" : c[0].toUpperCase()+c.slice(1);
           return <button key={c} className={category===c?"category-chip selected":"category-chip"} onClick={()=>setCategory(c)}>{label} <b>{count}</b></button>;
         })}
