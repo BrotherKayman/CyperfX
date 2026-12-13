@@ -50,7 +50,11 @@ jobs:
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all
 
       - name: Rust Premium feature tests
+        env:
+          CYPERFX_CI_PLACEHOLDER_ICON: "1"
         run: cargo test --manifest-path src-tauri/Cargo.toml --features premium-storage
 
       - name: Tauri Windows Premium compile
+        env:
+          CYPERFX_CI_PLACEHOLDER_ICON: "1"
         run: npm run tauri -- build --no-bundle --features premium-storage
