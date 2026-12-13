@@ -28,9 +28,15 @@ The app reports Premium availability from Rust; the frontend cannot grant itself
 
 Temporary/cache candidates, installers, archives, documents, media and other files. Files of at least 1 GB are flagged. Duplicate candidates are exact SHA-256 matches. The reclaimable duplicate estimate keeps one copy per matching hash group. A category or flag is a review hint, not a claim that a file is safe to delete.
 
+## Scan progress and cancellation
+
+The desktop UI listens for Rust-emitted progress events and displays entries visited, files fingerprinted and the current filename. The user can request cancellation at any time. Rust checks the cancellation flag between directory entries and between 1 MiB hashing chunks. A cancelled scan returns an error, does not replace the previous completed scan snapshot, and never invokes cleanup.
+
+The current scanner command performs traversal on the Tauri command execution thread. A future hardening pass should move traversal into a dedicated blocking worker so a very large scan cannot starve other desktop commands.
+
 ## Known next steps
 
-1. Add progress events and cancellation for very large trees.
+1. Add worker-thread scanning, progress events and cancellation for very large trees.
 2. Add platform-aware known cache/temp locations and safer exclusion rules.
 3. Add a dedicated duplicate-set view with one-copy-retention workflow.
 4. Add unit/integration tests for traversal, path escape, symlink, mutation and trash failures.
