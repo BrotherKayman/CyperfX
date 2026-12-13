@@ -146,11 +146,16 @@ pub fn scan_storage_directory(
     let mut duplicate_bytes = 0u64;
     for (hash, indexes) in hash_groups {
         if indexes.len() > 1 {
+            let mut keep_one = true;
             for index in indexes {
                 files[index].duplicate_group = Some(hash.clone());
                 files[index].flags.push("duplicate".into());
                 duplicate_files += 1;
-                duplicate_bytes = duplicate_bytes.saturating_add(files[index].size_bytes);
+                if keep_one {
+                    keep_one = false;
+                } else {
+                    duplicate_bytes = duplicate_bytes.saturating_add(files[index].size_bytes);
+                }
             }
         }
     }
@@ -209,19 +214,19 @@ pub fn move_storage_files_to_trash(
             failed.push(format!("{raw}: path is outside the scanned folder"));
             continue;
         }
-        let metadata = match fs::symlink_metadata(&canonical) {
-            Ok(value) if value.file_type().is_file() => value,
+        match fs::symlink_metadata(&canonical) {
+            Ok(value) if value.file_type().is_file() => {},
             _ => { failed.push(format!("{raw}: no longer a regular file")); continue; }
+        }
+        // A missing fingerprint means the scanner could not verify this file safely.
+        let Some(expected) = &record.sha256 else {
+            failed.push(format!("{raw}: file could not be fingerprinted during the scan"));
+            continue;
         };
         // Re-hash immediately before trashing to avoid acting on a replaced file.
-        if let Some(expected) = &record.sha256 {
-            match hash_file(&canonical) {
-                Ok(actual) if &actual == expected => {},
-                _ => { failed.push(format!("{raw}: file changed since the scan")); continue; }
-            }
-        }
-        if metadata.len() == 0 && record.sha256.is_some() {
-            // A zero-byte file is valid; the digest check above remains authoritative.
+        match hash_file(&canonical) {
+            Ok(actual) if &actual == expected => {},
+            _ => { failed.push(format!("{raw}: file changed since the scan")); continue; }
         }
         match trash::delete(&canonical) {
             Ok(()) => deleted += 1,
