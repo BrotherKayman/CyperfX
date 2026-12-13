@@ -141,7 +141,11 @@ pub fn scan_storage_directory(
         if category == "archive" { flags.push("archive-review".to_string()); }
         if name.starts_with('.') { flags.push("hidden".to_string()); }
 
-        let digest = hash_file(&file_path).ok();
+        let digest = hash_file_with_cancel(&file_path, Some(&state.cancel_scan)).ok();
+        if state.cancel_scan.load(Ordering::Relaxed) {
+            let _ = app.emit("storage-scan-cancelled", ());
+            return Err("Storage scan cancelled. No cleanup action was performed.".into());
+        }
         let index = files.len();
         if let Some(hash) = &digest { hash_groups.entry(hash.clone()).or_default().push(index); }
         scanned.insert(file_path.to_string_lossy().to_string(), ScannedFile {
@@ -284,10 +288,17 @@ fn name_for_progress(path: &Path) -> String {
 }
 
 fn hash_file(path: &Path) -> Result<String, String> {
+    hash_file_with_cancel(path, None)
+}
+
+fn hash_file_with_cancel(path: &Path, cancel: Option<&AtomicBool>) -> Result<String, String> {
     let mut file = File::open(path).map_err(|e| e.to_string())?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 1024 * 1024];
     loop {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err("Storage scan cancelled.".into());
+        }
         let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
         if read == 0 { break; }
         hasher.update(&buffer[..read]);
