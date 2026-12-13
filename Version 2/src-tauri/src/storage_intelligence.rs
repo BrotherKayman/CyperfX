@@ -16,6 +16,7 @@ pub struct StorageState {
     last_scan: Arc<Mutex<Option<ScanSnapshot>>>,
     cancel_scan: Arc<AtomicBool>,
     scan_running: Arc<AtomicBool>,
+    operation_lock: Arc<Mutex<()>>,
 }
 
 struct ScanRunningGuard(Arc<AtomicBool>);
@@ -121,6 +122,8 @@ fn scan_storage_directory_blocking(
     app: AppHandle,
 ) -> Result<StorageScanResult, String> {
     ensure_premium()?;
+    let _operation_guard = state.operation_lock.try_lock()
+        .map_err(|_| "Another storage operation is already running.".to_string())?;
     let requested = PathBuf::from(path.trim());
     if requested.as_os_str().is_empty() {
         return Err("Choose a folder to scan.".into());
@@ -286,6 +289,8 @@ fn move_storage_files_to_trash_blocking(
     state: StorageState,
 ) -> Result<CleanupResult, String> {
     ensure_premium()?;
+    let _operation_guard = state.operation_lock.try_lock()
+        .map_err(|_| "Another storage operation is already running.".to_string())?;
     if !user_confirmed {
         return Err("Cleanup requires explicit user approval.".into());
     }
