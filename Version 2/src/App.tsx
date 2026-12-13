@@ -39,11 +39,12 @@ export default function App() {
 
   async function chooseAndScan() {
     setScanError(""); setNotice("");
-    const selectedFolder = await open({ directory:true, multiple:false, title:"Choose a folder for a local storage scan" });
-    if (typeof selectedFolder !== "string") return;
-    setScanBusy(true); setSelected([]);
-    try { setScan(await invoke<StorageScan>("scan_storage_directory", { path:selectedFolder })); }
-    catch(e) { setScanError(String(e)); }
+    try {
+      const selectedFolder = await open({ directory:true, multiple:false, title:"Choose a folder for a local storage scan" });
+      if (typeof selectedFolder !== "string") return;
+      setScanBusy(true); setSelected([]);
+      setScan(await invoke<StorageScan>("scan_storage_directory", { path:selectedFolder }));
+    } catch(e) { setScanError(String(e)); }
     finally { setScanBusy(false); }
   }
   const visibleFiles = useMemo(() => (scan?.files ?? []).filter(file =>
@@ -53,7 +54,7 @@ export default function App() {
   const selectedBytes = (scan?.files ?? []).filter(f=>selected.includes(f.path)).reduce((sum,f)=>sum+f.sizeBytes,0);
   function toggleFile(path:string) { setSelected(current=>current.includes(path)?current.filter(p=>p!==path):[...current,path]); }
   function toggleVisible() {
-    const visible = visibleFiles.map(f=>f.path);
+    const visible = visibleFiles.slice(0,2000).map(f=>f.path);
     setSelected(current => visible.every(p=>current.includes(p)) ? current.filter(p=>!visible.includes(p)) : [...new Set([...current,...visible])]);
   }
   async function cleanupSelected() {
