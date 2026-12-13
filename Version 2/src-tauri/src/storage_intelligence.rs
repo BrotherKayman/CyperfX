@@ -103,9 +103,16 @@ pub async fn scan_storage_directory(
     app: AppHandle,
 ) -> Result<StorageScanResult, String> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || scan_storage_directory_blocking(path, state, app))
-        .await
-        .map_err(|error| format!("Storage worker failed: {error}"))?
+    state.scan_running.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .map_err(|_| "A storage scan is already running.".to_string())?;
+    state.cancel_scan.store(false, Ordering::Release);
+    let running_guard = ScanRunningGuard(state.scan_running.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let _running_guard = running_guard;
+        scan_storage_directory_blocking(path, state, app)
+    })
+    .await
+    .map_err(|error| format!("Storage worker failed: {error}"))?
 }
 
 fn scan_storage_directory_blocking(
@@ -114,9 +121,6 @@ fn scan_storage_directory_blocking(
     app: AppHandle,
 ) -> Result<StorageScanResult, String> {
     ensure_premium()?;
-    state.scan_running.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .map_err(|_| "A storage scan is already running.".to_string())?;
-    let _running_guard = ScanRunningGuard(state.scan_running.clone());
     let requested = PathBuf::from(path.trim());
     if requested.as_os_str().is_empty() {
         return Err("Choose a folder to scan.".into());
@@ -126,7 +130,6 @@ fn scan_storage_directory_blocking(
         return Err("The selected location is not a folder.".into());
     }
 
-    state.cancel_scan.store(false, Ordering::Relaxed);
     let mut entries_visited = 0usize;
     let mut files = Vec::new();
     let mut scanned = HashMap::new();
@@ -256,7 +259,10 @@ fn scan_storage_directory_blocking(
 
 #[tauri::command]
 pub fn cancel_storage_scan(state: State<'_, StorageState>) -> bool {
-    state.cancel_scan.store(true, Ordering::Relaxed);
+    if !state.scan_running.load(Ordering::Acquire) {
+        return false;
+    }
+    state.cancel_scan.store(true, Ordering::Release);
     true
 }
 
