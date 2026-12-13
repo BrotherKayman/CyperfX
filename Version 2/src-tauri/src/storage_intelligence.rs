@@ -1,0 +1,288 @@
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs::{self, File},
+    io::Read,
+    path::{Component, Path, PathBuf},
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tauri::State;
+use walkdir::WalkDir;
+
+#[derive(Default)]
+pub struct StorageState {
+    last_scan: Mutex<Option<ScanSnapshot>>,
+}
+
+#[derive(Clone)]
+struct ScanSnapshot {
+    root: PathBuf,
+    files: HashMap<String, ScannedFile>,
+}
+
+#[derive(Clone)]
+struct ScannedFile {
+    path: PathBuf,
+    sha256: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageFile {
+    pub path: String,
+    pub name: String,
+    pub size_bytes: u64,
+    pub modified_unix: u64,
+    pub category: String,
+    pub flags: Vec<String>,
+    pub sha256: Option<String>,
+    pub duplicate_group: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageSummary {
+    pub files_scanned: usize,
+    pub total_bytes: u64,
+    pub duplicate_files: usize,
+    pub duplicate_bytes: u64,
+    pub large_files: usize,
+    pub temporary_files: usize,
+    pub installers: usize,
+    pub archives: usize,
+    pub documents: usize,
+    pub media: usize,
+    pub skipped_entries: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageScanResult {
+    pub root: String,
+    pub scanned_at: u64,
+    pub summary: StorageSummary,
+    pub files: Vec<StorageFile>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupResult {
+    pub deleted_to_trash: usize,
+    pub failed: Vec<String>,
+}
+
+#[tauri::command]
+pub fn storage_feature_status() -> bool {
+    cfg!(feature = "premium-storage")
+}
+
+#[tauri::command]
+pub fn scan_storage_directory(
+    path: String,
+    state: State<'_, StorageState>,
+) -> Result<StorageScanResult, String> {
+    ensure_premium()?;
+    let requested = PathBuf::from(path.trim());
+    if requested.as_os_str().is_empty() {
+        return Err("Choose a folder to scan.".into());
+    }
+    let root = requested.canonicalize().map_err(|e| format!("Cannot access folder: {e}"))?;
+    if !root.is_dir() {
+        return Err("The selected location is not a folder.".into());
+    }
+
+    let mut files = Vec::new();
+    let mut scanned = HashMap::new();
+    let mut hash_groups: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut skipped = 0usize;
+
+    for entry in WalkDir::new(&root).follow_links(false).into_iter() {
+        let entry = match entry {
+            Ok(value) => value,
+            Err(_) => { skipped += 1; continue; }
+        };
+        if entry.file_type().is_symlink() || !entry.file_type().is_file() {
+            continue;
+        }
+        let file_path = entry.path().to_path_buf();
+        let metadata = match fs::symlink_metadata(&file_path) {
+            Ok(value) if value.file_type().is_file() => value,
+            _ => { skipped += 1; continue; }
+        };
+        let size = metadata.len();
+        let modified = metadata.modified().ok()
+            .and_then(|v| v.duration_since(UNIX_EPOCH).ok())
+            .map(|v| v.as_secs()).unwrap_or(0);
+        let name = entry.file_name().to_string_lossy().to_string();
+        let category = classify(&file_path, size);
+        let mut flags = Vec::new();
+        if size >= 1_000_000_000 { flags.push("large-file".to_string()); }
+        if category == "temporary" { flags.push("temporary-review".to_string()); }
+        if category == "installer" { flags.push("installer-review".to_string()); }
+        if category == "archive" { flags.push("archive-review".to_string()); }
+        if name.starts_with('.') { flags.push("hidden".to_string()); }
+
+        let digest = hash_file(&file_path).ok();
+        let index = files.len();
+        if let Some(hash) = &digest { hash_groups.entry(hash.clone()).or_default().push(index); }
+        scanned.insert(file_path.to_string_lossy().to_string(), ScannedFile {
+            path: file_path.clone(), sha256: digest.clone()
+        });
+        files.push(StorageFile {
+            path: file_path.to_string_lossy().to_string(),
+            name,
+            size_bytes: size,
+            modified_unix: modified,
+            category,
+            flags,
+            sha256: digest,
+            duplicate_group: None,
+        });
+    }
+
+    let mut duplicate_files = 0usize;
+    let mut duplicate_bytes = 0u64;
+    for (hash, indexes) in hash_groups {
+        if indexes.len() > 1 {
+            for index in indexes {
+                files[index].duplicate_group = Some(hash.clone());
+                files[index].flags.push("duplicate".into());
+                duplicate_files += 1;
+                duplicate_bytes = duplicate_bytes.saturating_add(files[index].size_bytes);
+            }
+        }
+    }
+
+    let total_bytes = files.iter().map(|f| f.size_bytes).sum();
+    let count = |category: &str| files.iter().filter(|f| f.category == category).count();
+    let summary = StorageSummary {
+        files_scanned: files.len(),
+        total_bytes,
+        duplicate_files,
+        duplicate_bytes,
+        large_files: files.iter().filter(|f| f.flags.iter().any(|x| x == "large-file")).count(),
+        temporary_files: count("temporary"),
+        installers: count("installer"),
+        archives: count("archive"),
+        documents: count("document"),
+        media: count("media"),
+        skipped_entries: skipped,
+    };
+    let scanned_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    *state.last_scan.lock().map_err(|_| "Storage scan state is unavailable.".to_string())? =
+        Some(ScanSnapshot { root: root.clone(), files: scanned });
+
+    Ok(StorageScanResult {
+        root: root.to_string_lossy().to_string(), scanned_at, summary, files
+    })
+}
+
+#[tauri::command]
+pub fn move_storage_files_to_trash(
+    paths: Vec<String>,
+    user_confirmed: bool,
+    state: State<'_, StorageState>,
+) -> Result<CleanupResult, String> {
+    ensure_premium()?;
+    if !user_confirmed {
+        return Err("Cleanup requires explicit user approval.".into());
+    }
+    if paths.is_empty() { return Err("Select at least one file.".into()); }
+    let guard = state.last_scan.lock().map_err(|_| "Storage scan state is unavailable.".to_string())?;
+    let snapshot = guard.as_ref().ok_or("Run a fresh scan before cleanup.")?;
+    let mut deleted = 0usize;
+    let mut failed = Vec::new();
+
+    for raw in paths {
+        let Some(record) = snapshot.files.get(&raw) else {
+            failed.push(format!("{raw}: not part of the latest scan"));
+            continue;
+        };
+        let canonical = match record.path.canonicalize() {
+            Ok(value) => value,
+            Err(e) => { failed.push(format!("{raw}: {e}")); continue; }
+        };
+        if !canonical.starts_with(&snapshot.root) || canonical == snapshot.root
+            || canonical.components().any(|c| matches!(c, Component::ParentDir)) {
+            failed.push(format!("{raw}: path is outside the scanned folder"));
+            continue;
+        }
+        let metadata = match fs::symlink_metadata(&canonical) {
+            Ok(value) if value.file_type().is_file() => value,
+            _ => { failed.push(format!("{raw}: no longer a regular file")); continue; }
+        };
+        // Re-hash immediately before trashing to avoid acting on a replaced file.
+        if let Some(expected) = &record.sha256 {
+            match hash_file(&canonical) {
+                Ok(actual) if &actual == expected => {},
+                _ => { failed.push(format!("{raw}: file changed since the scan")); continue; }
+            }
+        }
+        if metadata.len() == 0 && record.sha256.is_some() {
+            // A zero-byte file is valid; the digest check above remains authoritative.
+        }
+        match trash::delete(&canonical) {
+            Ok(()) => deleted += 1,
+            Err(e) => failed.push(format!("{raw}: {e}")),
+        }
+    }
+    Ok(CleanupResult { deleted_to_trash: deleted, failed })
+}
+
+fn ensure_premium() -> Result<(), String> {
+    if cfg!(feature = "premium-storage") { Ok(()) }
+    else { Err("Local Storage Intelligence is a Premium feature.".into()) }
+}
+
+fn hash_file(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path).map_err(|e| e.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 1024 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
+        if read == 0 { break; }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn classify(path: &Path, size: u64) -> String {
+    let lower = path.to_string_lossy().to_lowercase();
+    let ext = path.extension().and_then(|v| v.to_str()).unwrap_or("").to_lowercase();
+    let temp_component = path.components().any(|part| {
+        let value = part.as_os_str().to_string_lossy().to_lowercase();
+        value == "temp" || value == "tmp" || value == "cache"
+    });
+    if temp_component || ["tmp", "temp", "log", "dmp", "cache"].contains(&ext.as_str()) {
+        return "temporary".into();
+    }
+    if ["exe", "msi", "msix", "appx", "dmg", "pkg", "deb", "rpm", "appimage"].contains(&ext.as_str()) {
+        return "installer".into();
+    }
+    if ["zip", "7z", "rar", "tar", "gz", "bz2", "xz", "zst"].contains(&ext.as_str()) {
+        return "archive".into();
+    }
+    if ["pdf", "doc", "docx", "odt", "rtf", "txt", "md", "csv", "xls", "xlsx", "ppt", "pptx"].contains(&ext.as_str()) {
+        return "document".into();
+    }
+    if ["jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "mp3", "wav", "flac", "aac", "mp4", "mkv", "mov", "avi"].contains(&ext.as_str()) {
+        return "media".into();
+    }
+    let _ = (lower, size);
+    "other".into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn classifies_common_file_types_without_ai() {
+        assert_eq!(classify(Path::new("Downloads/setup.exe"), 12), "installer");
+        assert_eq!(classify(Path::new("Docs/report.pdf"), 12), "document");
+        assert_eq!(classify(Path::new("Media/movie.mp4"), 12), "media");
+        assert_eq!(classify(Path::new("Temp/cache.bin"), 12), "temporary");
+        assert_eq!(classify(Path::new("Backups/archive.zip"), 12), "archive");
+    }
+}
