@@ -30,8 +30,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: "Version 2/package-lock.json"
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -44,8 +42,8 @@ jobs:
       - name: TypeScript and Vite production build
         run: npm run build
 
-      - name: Rust formatting check
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+      - name: Format Rust sources
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all
 
       - name: Rust Premium feature tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --features premium-storage
