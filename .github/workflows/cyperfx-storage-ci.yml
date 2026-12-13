@@ -16,6 +16,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: cyperfx-storage-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows-build-and-test:
     runs-on: windows-latest
@@ -37,7 +41,7 @@ jobs:
           components: rustfmt
 
       - name: Install frontend dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund
 
       - name: TypeScript and Vite production build
         run: npm run build
