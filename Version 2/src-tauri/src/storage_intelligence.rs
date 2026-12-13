@@ -250,6 +250,10 @@ fn scan_storage_directory_blocking(
     let _ = app.emit("storage-scan-progress", ScanProgress {
         entries_visited, files_hashed: files.len(), current_name: "Finalising results".into()
     });
+    if state.cancel_scan.load(Ordering::Acquire) {
+        let _ = app.emit("storage-scan-cancelled", ());
+        return Err("Storage scan cancelled. No cleanup action was performed.".into());
+    }
     let scanned_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
     *state.last_scan.lock().map_err(|_| "Storage scan state is unavailable.".to_string())? =
         Some(ScanSnapshot { root: root.clone(), files: scanned });
