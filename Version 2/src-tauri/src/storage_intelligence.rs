@@ -1,7 +1,7 @@
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::Read,
     path::{Component, Path, PathBuf},
@@ -301,10 +301,31 @@ fn move_storage_files_to_trash_blocking(
     if paths.is_empty() { return Err("Select at least one file.".into()); }
     let guard = state.last_scan.lock().map_err(|_| "Storage scan state is unavailable.".to_string())?;
     let snapshot = guard.as_ref().ok_or("Run a fresh scan before cleanup.")?;
+    let requested: HashSet<String> = paths.into_iter().collect();
+    let mut duplicate_groups: HashMap<String, Vec<String>> = HashMap::new();
+    for (path, record) in &snapshot.files {
+        if let Some(hash) = &record.sha256 {
+            duplicate_groups.entry(hash.clone()).or_default().push(path.clone());
+        }
+    }
+    let mut retain_one = HashSet::new();
+    for members in duplicate_groups.values_mut() {
+        if members.len() > 1 && members.iter().all(|path| requested.contains(path)) {
+            members.sort();
+            if let Some(keep_path) = members.first() {
+                retain_one.insert(keep_path.clone());
+            }
+        }
+    }
+
     let mut deleted = 0usize;
     let mut failed = Vec::new();
 
-    for raw in paths {
+    for raw in requested {
+        if retain_one.contains(&raw) {
+            failed.push(format!("{raw}: retained as the final remaining copy in its duplicate group"));
+            continue;
+        }
         let Some(record) = snapshot.files.get(&raw) else {
             failed.push(format!("{raw}: not part of the latest scan"));
             continue;
