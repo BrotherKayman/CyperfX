@@ -32,7 +32,7 @@ Temporary/cache candidates, installers, archives, documents, media and other fil
 
 The desktop UI listens for Rust-emitted progress events and displays entries visited, files fingerprinted and the current filename. The user can request cancellation at any time. Rust checks the cancellation flag between directory entries and between 1 MiB hashing chunks. A cancelled scan returns an error, does not replace the previous completed scan snapshot, and never invokes cleanup.
 
-Traversal, hashing and cleanup now run on dedicated blocking workers. This keeps long-running filesystem operations away from the UI command thread and allows cancellation requests to be handled concurrently.
+Traversal, hashing and cleanup run on dedicated blocking workers. This keeps long-running filesystem operations away from the UI command thread and allows cancellation requests to be handled concurrently. A shared operation lock prevents scans and cleanup from running over the same snapshot at the same time.
 
 ## Known next steps
 
