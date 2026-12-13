@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Activity, AlertTriangle, Cpu, HardDrive, RefreshCw, ShieldCheck, MemoryStick, Monitor, CheckCircle2, CircleHelp, FolderSearch, Trash2, Search, LockKeyhole, ArrowLeft, File, Archive, Clock3 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { listen } from "@tauri-apps/api/event";
 
 type Disk = { mountpoint: string; filesystem: string; total_gb: number; free_gb: number; used_percent: number };
 type Snapshot = {
@@ -12,6 +13,7 @@ type Snapshot = {
   collected_at: string; notes: string[];
 };
 type StorageFile = { path: string; name: string; sizeBytes: number; modifiedUnix: number; category: string; flags: string[]; sha256: string | null; duplicateGroup: string | null };
+type ScanProgress = { entriesVisited:number; filesHashed:number; currentName:string };
 type StorageScan = { root: string; scannedAt: number; summary: { filesScanned:number; totalBytes:number; duplicateFiles:number; duplicateBytes:number; largeFiles:number; temporaryFiles:number; installers:number; archives:number; documents:number; media:number; skippedEntries:number }; files: StorageFile[] };
 
 export default function App() {
@@ -23,6 +25,7 @@ export default function App() {
   const [scan, setScan] = useState<StorageScan|null>(null);
   const [scanError, setScanError] = useState("");
   const [scanBusy, setScanBusy] = useState(false);
+  const [scanProgress, setScanProgress] = useState<ScanProgress|null>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const [selected, setSelected] = useState<string[]>([]);
@@ -35,17 +38,27 @@ export default function App() {
     catch (e) { setError(String(e)); }
     finally { setLoading(false); }
   }
-  useEffect(() => { void runDiagnosis(); void invoke<boolean>("storage_feature_status").then(setPremium).catch(()=>setPremium(false)); }, []);
+  useEffect(() => {
+    void runDiagnosis();
+    void invoke<boolean>("storage_feature_status").then(setPremium).catch(()=>setPremium(false));
+    let stopProgress: (()=>void)|undefined;
+    let stopComplete: (()=>void)|undefined;
+    let stopCancelled: (()=>void)|undefined;
+    void listen<ScanProgress>("storage-scan-progress", event => setScanProgress(event.payload)).then(fn => { stopProgress=fn; });
+    void listen("storage-scan-complete", () => setScanProgress(null)).then(fn => { stopComplete=fn; });
+    void listen("storage-scan-cancelled", () => setScanProgress(null)).then(fn => { stopCancelled=fn; });
+    return () => { stopProgress?.(); stopComplete?.(); stopCancelled?.(); };
+  }, []);
 
   async function chooseAndScan() {
     setScanError(""); setNotice("");
     try {
       const selectedFolder = await open({ directory:true, multiple:false, title:"Choose a folder for a local storage scan" });
       if (typeof selectedFolder !== "string") return;
-      setScanBusy(true); setSelected([]);
+      setScanBusy(true); setScanProgress({entriesVisited:0,filesHashed:0,currentName:"Starting scan"}); setSelected([]);
       setScan(await invoke<StorageScan>("scan_storage_directory", { path:selectedFolder }));
     } catch(e) { setScanError(String(e)); }
-    finally { setScanBusy(false); }
+    finally { setScanBusy(false); setScanProgress(null); }
   }
   const visibleFiles = useMemo(() => (scan?.files ?? []).filter(file =>
     (category === "all" ||
@@ -60,6 +73,10 @@ export default function App() {
   function toggleVisible() {
     const visible = visibleFiles.slice(0,2000).map(f=>f.path);
     setSelected(current => visible.every(p=>current.includes(p)) ? current.filter(p=>!visible.includes(p)) : [...new Set([...current,...visible])]);
+  }
+  async function cancelScan() {
+    try { await invoke<boolean>("cancel_storage_scan"); }
+    catch(e) { setScanError(String(e)); }
   }
   async function cleanupSelected() {
     if (!selected.length) return;
@@ -115,16 +132,17 @@ export default function App() {
           {snapshot?.disks.length ? <div className="table-wrap"><table><thead><tr><th>Mount point</th><th>Filesystem</th><th>Capacity</th><th>Free</th><th>Used</th></tr></thead><tbody>{snapshot.disks.map(d => <tr key={d.mountpoint}><td><HardDrive size={15}/> {d.mountpoint}</td><td>{d.filesystem || "Unknown"}</td><td>{d.total_gb.toFixed(1)} GB</td><td>{d.free_gb.toFixed(1)} GB</td><td><div className="usage-cell"><div className="usage-track"><div style={{width: Math.min(d.used_percent, 100) + "%"}}/></div>{d.used_percent.toFixed(0)}%</div></td></tr>)}</tbody></table></div> : <div className="empty-state">Drive information will appear after the snapshot is collected.</div>}
         </section>
         <footer>CyperfX Version 2 <span>•</span> Local-first foundation <span>•</span> No repair or deletion actions</footer>
-      </> : <StorageView premium={premium} scan={scan} scanError={scanError} scanBusy={scanBusy} query={query} setQuery={setQuery} category={category} setCategory={setCategory} visibleFiles={visibleFiles} selected={selected} selectedBytes={selectedBytes} toggleFile={toggleFile} toggleVisible={toggleVisible} chooseAndScan={chooseAndScan} cleanupSelected={cleanupSelected} cleanupBusy={cleanupBusy} notice={notice} onBack={()=>setView("overview")}/>}
+      </> : <StorageView premium={premium} scan={scan} scanError={scanError} scanBusy={scanBusy} query={query} setQuery={setQuery} category={category} setCategory={setCategory} visibleFiles={visibleFiles} selected={selected} selectedBytes={selectedBytes} toggleFile={toggleFile} toggleVisible={toggleVisible} chooseAndScan={chooseAndScan} cleanupSelected={cleanupSelected} cleanupBusy={cleanupBusy} notice={notice} scanProgress={scanProgress} cancelScan={cancelScan} onBack={()=>setView("overview")}/>}
     </main>
   </div>;
 }
-function StorageView(props:{premium:boolean;scan:StorageScan|null;scanError:string;scanBusy:boolean;query:string;setQuery:(v:string)=>void;category:string;setCategory:(v:string)=>void;visibleFiles:StorageFile[];selected:string[];selectedBytes:number;toggleFile:(p:string)=>void;toggleVisible:()=>void;chooseAndScan:()=>void;cleanupSelected:()=>void;cleanupBusy:boolean;notice:string;onBack:()=>void}) {
-  const {premium,scan,scanError,scanBusy,query,setQuery,category,setCategory,visibleFiles,selected,selectedBytes,toggleFile,toggleVisible,chooseAndScan,cleanupSelected,cleanupBusy,notice,onBack}=props;
+function StorageView(props:{premium:boolean;scan:StorageScan|null;scanError:string;scanBusy:boolean;query:string;setQuery:(v:string)=>void;category:string;setCategory:(v:string)=>void;visibleFiles:StorageFile[];selected:string[];selectedBytes:number;toggleFile:(p:string)=>void;toggleVisible:()=>void;chooseAndScan:()=>void;cleanupSelected:()=>void;cleanupBusy:boolean;notice:string;scanProgress:ScanProgress|null;cancelScan:()=>void;onBack:()=>void}) {
+  const {premium,scan,scanError,scanBusy,query,setQuery,category,setCategory,visibleFiles,selected,selectedBytes,toggleFile,toggleVisible,chooseAndScan,cleanupSelected,cleanupBusy,notice,scanProgress,cancelScan,onBack}=props;
   if (!premium) return <><header className="topbar"><div><div className="eyebrow">PREMIUM MODULE</div><h1>Local Storage Intelligence</h1><p>Private, on-device file analysis and cleanup.</p></div><button className="back-button" onClick={onBack}><ArrowLeft size={16}/> Overview</button></header><section className="premium-lock panel"><div className="lock-icon"><LockKeyhole size={28}/></div><span className="eyebrow">CYPERFX PREMIUM</span><h2>Unlock intelligent local storage management</h2><p>This module is reserved for Premium builds. Scanning, file classification and duplicate detection run on this device. No file contents are uploaded.</p><div className="lock-list"><span><CheckCircle2/> Local file classification without AI</span><span><CheckCircle2/> Duplicate detection and storage analytics</span><span><CheckCircle2/> User-approved cleanup to system Trash</span></div></section><footer>Premium entitlement is enforced by the Rust desktop backend.</footer></>;
   return <>
     <header className="topbar"><div><div className="eyebrow">PREMIUM / LOCAL FILE ANALYSIS</div><h1>Storage intelligence</h1><p>Discover what occupies storage. Your files remain on this device.</p></div><button className="back-button" onClick={onBack}><ArrowLeft size={16}/> Overview</button></header>
-    <section className="storage-actions panel"><div><div className="eyebrow">LOCAL SCAN</div><h2>{scan ? scan.root : "Choose a folder to analyse"}</h2><p>File names, sizes and locally computed hashes are analysed by Rust. File contents never leave this device.</p></div><button className="refresh-button" onClick={()=>void chooseAndScan()} disabled={scanBusy}><FolderSearch size={16}/>{scanBusy?"Scanning files…":scan?"Scan another folder":"Choose folder & scan"}</button></section>
+    <section className="storage-actions panel"><div><div className="eyebrow">LOCAL SCAN</div><h2>{scan ? scan.root : "Choose a folder to analyse"}</h2><p>File names, sizes and locally computed hashes are analysed by Rust. File contents never leave this device.</p></div><div className="scan-controls">{scanBusy&&<button className="back-button" onClick={()=>void cancelScan()}>Cancel scan</button>}<button className="refresh-button" onClick={()=>void chooseAndScan()} disabled={scanBusy}><FolderSearch size={16}/>{scanBusy?"Scanning files…":scan?"Scan another folder":"Choose folder & scan"}</button></div></section>
+    {scanBusy && <div className="scan-progress panel"><div className="progress-copy"><strong>Scanning locally</strong><span>{scanProgress?.entriesVisited.toLocaleString() ?? "0"} entries visited · {scanProgress?.filesHashed.toLocaleString() ?? "0"} files fingerprinted</span></div><div className="progress-track"><div className="progress-indeterminate"/></div><small>{scanProgress?.currentName ?? "Preparing filesystem traversal"} · No files are uploaded.</small></div>}
     {scanError && <div className="error-banner"><AlertTriangle size={18}/><div><strong>Storage operation could not complete</strong><p>{scanError}</p></div></div>}
     {notice && <div className="status-strip"><CheckCircle2 size={18}/><strong>{notice}</strong></div>}
     {scan && <>
