@@ -34,6 +34,10 @@ The desktop UI listens for Rust-emitted progress events and displays entries vis
 
 Traversal, hashing and cleanup run on dedicated blocking workers. This keeps long-running filesystem operations away from the UI command thread and allows cancellation requests to be handled concurrently. A shared operation lock prevents scans and cleanup from running over the same snapshot at the same time.
 
+## Windows application icon
+
+The repository currently has no `src-tauri/icons/icon.ico`. The CI workflow generates a tiny temporary ICO in Cargo's build output directory only to validate Rust and Tauri compilation; it is not a product icon and is never committed or used by normal builds. Before distributing CyperfX, provide the approved branded icon at `Version 2/src-tauri/icons/icon.ico` and verify the installer artwork.
+
 ## Known next steps
 
 1. Add worker-thread scanning, progress events and cancellation for very large trees.
