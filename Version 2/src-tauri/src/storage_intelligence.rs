@@ -302,21 +302,7 @@ fn move_storage_files_to_trash_blocking(
     let guard = state.last_scan.lock().map_err(|_| "Storage scan state is unavailable.".to_string())?;
     let snapshot = guard.as_ref().ok_or("Run a fresh scan before cleanup.")?;
     let requested: HashSet<String> = paths.into_iter().collect();
-    let mut duplicate_groups: HashMap<String, Vec<String>> = HashMap::new();
-    for (path, record) in &snapshot.files {
-        if let Some(hash) = &record.sha256 {
-            duplicate_groups.entry(hash.clone()).or_default().push(path.clone());
-        }
-    }
-    let mut retain_one = HashSet::new();
-    for members in duplicate_groups.values_mut() {
-        if members.len() > 1 && members.iter().all(|path| requested.contains(path)) {
-            members.sort();
-            if let Some(keep_path) = members.first() {
-                retain_one.insert(keep_path.clone());
-            }
-        }
-    }
+    let retain_one = duplicate_paths_to_retain(snapshot, &requested);
 
     let mut deleted = 0usize;
     let mut failed = Vec::new();
@@ -368,6 +354,28 @@ fn move_storage_files_to_trash_blocking(
 fn ensure_premium() -> Result<(), String> {
     if cfg!(feature = "premium-storage") { Ok(()) }
     else { Err("Local Storage Intelligence is a Premium feature.".into()) }
+}
+
+fn duplicate_paths_to_retain(
+    snapshot: &ScanSnapshot,
+    requested: &HashSet<String>,
+) -> HashSet<String> {
+    let mut groups: HashMap<String, Vec<String>> = HashMap::new();
+    for (path, record) in &snapshot.files {
+        if let Some(hash) = &record.sha256 {
+            groups.entry(hash.clone()).or_default().push(path.clone());
+        }
+    }
+    let mut retain = HashSet::new();
+    for members in groups.values_mut() {
+        if members.len() > 1 && members.iter().all(|path| requested.contains(path)) {
+            members.sort();
+            if let Some(keep_path) = members.first() {
+                retain.insert(keep_path.clone());
+            }
+        }
+    }
+    retain
 }
 
 fn name_for_progress(path: &Path) -> String {
@@ -458,7 +466,28 @@ mod tests {
         let _ = fs::remove_file(path_b);
     }
 
-    #[cfg(windows)]
+    #[test]
+    fn duplicate_cleanup_always_retains_one_selected_copy() {
+        let mut files = HashMap::new();
+        for path in ["C:/test/a.bin", "C:/test/b.bin"] {
+            files.insert(path.to_string(), ScannedFile {
+                path: PathBuf::from(path),
+                sha256: Some("identical-content-hash".into()),
+            });
+        }
+        let snapshot = ScanSnapshot { root: PathBuf::from("C:/test"), files };
+        let all_selected: HashSet<String> = ["C:/test/a.bin", "C:/test/b.bin"]
+            .into_iter().map(str::to_string).collect();
+        let retained = duplicate_paths_to_retain(&snapshot, &all_selected);
+        assert_eq!(retained.len(), 1);
+        assert!(retained.contains("C:/test/a.bin"));
+
+        let one_selected: HashSet<String> = ["C:/test/b.bin"]
+            .into_iter().map(str::to_string).collect();
+        assert!(duplicate_paths_to_retain(&snapshot, &one_selected).is_empty());
+    }
+
+        #[cfg(windows)]
     #[test]
     fn protects_windows_system_root() {
         if let Some(root) = std::env::var_os("SystemRoot") {
