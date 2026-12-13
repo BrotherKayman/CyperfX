@@ -19,14 +19,14 @@ The backend gates both scanning and cleanup behind the Cargo feature `premium-st
 ```powershell
 cd "Version 2"
 npm install
-npm run tauri -- build -- --features premium-storage
+npm run tauri -- build --features premium-storage
 ```
 
 The app reports Premium availability from Rust; the frontend cannot grant itself access. This is a compile-time edition gate, not a complete online subscription/licence verification system. Connect it to the product's signed entitlement/licensing service before selling time-limited subscriptions.
 
 ## Current scan categories
 
-Temporary/cache candidates, installers, archives, documents, media and other files. Files of at least 1 GB are flagged. Duplicate candidates are exact SHA-256 matches. A category or flag is a review hint, not a claim that a file is safe to delete.
+Temporary/cache candidates, installers, archives, documents, media and other files. Files of at least 1 GB are flagged. Duplicate candidates are exact SHA-256 matches. The reclaimable duplicate estimate keeps one copy per matching hash group. A category or flag is a review hint, not a claim that a file is safe to delete.
 
 ## Known next steps
 
