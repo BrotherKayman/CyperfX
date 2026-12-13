@@ -26,7 +26,7 @@ The app reports Premium availability from Rust; the frontend cannot grant itself
 
 ## Current scan categories
 
-Temporary/cache candidates, installers, archives, documents, media and other files. Files of at least 1 GB are flagged. Duplicate candidates are exact SHA-256 matches. The reclaimable duplicate estimate keeps one copy per matching hash group. A category or flag is a review hint, not a claim that a file is safe to delete.
+Temporary/cache candidates, installers, archives, documents, media and other files. Files of at least 1 GB are flagged. Backup-like extensions and files older than 365 days are marked as review candidates, never auto-deleted. Duplicate candidates are exact SHA-256 matches. The reclaimable duplicate estimate keeps one copy per matching hash group. A category or flag is a review hint, not a claim that a file is safe to delete.
 
 ## Scan progress and cancellation
 
