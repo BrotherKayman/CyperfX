@@ -14,7 +14,7 @@ type Snapshot = {
 };
 type StorageFile = { path: string; name: string; sizeBytes: number; modifiedUnix: number; category: string; flags: string[]; sha256: string | null; duplicateGroup: string | null };
 type ScanProgress = { entriesVisited:number; filesHashed:number; currentName:string };
-type StorageScan = { root: string; scannedAt: number; summary: { filesScanned:number; totalBytes:number; duplicateFiles:number; duplicateBytes:number; largeFiles:number; temporaryFiles:number; installers:number; archives:number; documents:number; media:number; skippedEntries:number }; files: StorageFile[] };
+type StorageScan = { root: string; scannedAt: number; summary: { filesScanned:number; totalBytes:number; duplicateFiles:number; duplicateBytes:number; largeFiles:number; temporaryFiles:number; installers:number; archives:number; documents:number; media:number; reviewCandidates:number; skippedEntries:number }; files: StorageFile[] };
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
