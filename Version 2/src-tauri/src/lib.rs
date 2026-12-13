@@ -34,6 +34,7 @@ pub fn run() {
             get_system_snapshot,
             storage_intelligence::storage_feature_status,
             storage_intelligence::scan_storage_directory,
+            storage_intelligence::cancel_storage_scan,
             storage_intelligence::move_storage_files_to_trash
         ])
         .run(tauri::generate_context!())
