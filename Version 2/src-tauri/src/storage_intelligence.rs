@@ -483,11 +483,11 @@ mod tests {
         assert!(retained.contains("C:/test/a.bin"));
 
         let one_selected: HashSet<String> = ["C:/test/b.bin"]
-            .into_iter().map(str::to_string).collect();
+            .into_iter().map(|path| path.to_string()).collect();
         assert!(duplicate_paths_to_retain(&snapshot, &one_selected).is_empty());
     }
 
-        #[cfg(windows)]
+    #[cfg(windows)]
     #[test]
     fn protects_windows_system_root() {
         if let Some(root) = std::env::var_os("SystemRoot") {
