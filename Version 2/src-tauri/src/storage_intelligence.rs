@@ -214,6 +214,10 @@ pub fn move_storage_files_to_trash(
             failed.push(format!("{raw}: path is outside the scanned folder"));
             continue;
         }
+        if is_protected_path(&canonical) {
+            failed.push(format!("{raw}: protected operating-system location"));
+            continue;
+        }
         match fs::symlink_metadata(&canonical) {
             Ok(value) if value.file_type().is_file() => {},
             _ => { failed.push(format!("{raw}: no longer a regular file")); continue; }
@@ -290,4 +294,29 @@ mod tests {
         assert_eq!(classify(Path::new("Temp/cache.bin"), 12), "temporary");
         assert_eq!(classify(Path::new("Backups/archive.zip"), 12), "archive");
     }
+}
+
+fn is_protected_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        for key in ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"] {
+            if let Some(value) = std::env::var_os(key) {
+                let root = PathBuf::from(value);
+                if path.starts_with(&root) { return true; }
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        for root in ["/System", "/Library", "/Applications"] {
+            if path.starts_with(root) { return true; }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for root in ["/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/root", "/run", "/sbin", "/sys", "/usr"] {
+            if path.starts_with(root) { return true; }
+        }
+    }
+    false
 }
