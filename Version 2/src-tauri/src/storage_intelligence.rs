@@ -267,10 +267,23 @@ pub fn cancel_storage_scan(state: State<'_, StorageState>) -> bool {
 }
 
 #[tauri::command]
-pub fn move_storage_files_to_trash(
+pub async fn move_storage_files_to_trash(
     paths: Vec<String>,
     user_confirmed: bool,
     state: State<'_, StorageState>,
+) -> Result<CleanupResult, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        move_storage_files_to_trash_blocking(paths, user_confirmed, state)
+    })
+    .await
+    .map_err(|error| format!("Cleanup worker failed: {error}"))?
+}
+
+fn move_storage_files_to_trash_blocking(
+    paths: Vec<String>,
+    user_confirmed: bool,
+    state: StorageState,
 ) -> Result<CleanupResult, String> {
     ensure_premium()?;
     if !user_confirmed {
