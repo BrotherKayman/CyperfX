@@ -1,28 +1,10 @@
 # CyperfX — Version 2
 
-Windows-first, local-first technician diagnostics application built brick by brick with **Tauri 2 + React + TypeScript + Python + C**.
+Windows-first, local-first technician diagnostics application built with **Tauri 2 + Rust + React + TypeScript** and a local Python diagnostics bridge.
 
-## Current milestone: application template
+## Run locally
 
-This directory is an isolated Version 2 scaffold. It does not replace or modify the existing CyperfX application outside this folder.
-
-### Stack
-- **Desktop shell:** Tauri 2 / Rust
-- **UI:** React + TypeScript + Vite
-- **Diagnostics engine:** Python 3 (read-only system inventory to start)
-- **Native systems layer:** C scaffold for later, carefully scoped low-level diagnostics
-
-### Prerequisites (Windows)
-1. Node.js LTS
-2. Rust toolchain
-3. Microsoft C++ Build Tools and Windows SDK
-4. Python 3.11+
-5. Git
-
-See Tauri's Windows prerequisites: https://v2.tauri.app/start/prerequisites/
-
-### Run locally
-From this `Version 2` directory:
+From this directory:
 
 ```powershell
 npm install
@@ -30,20 +12,12 @@ python -m pip install -r diagnostics/requirements.txt
 npm run tauri dev
 ```
 
-The development bridge invokes Python for a **read-only** system snapshot. If the Python command on your machine is `py` rather than `python`, update `src-tauri/src/lib.rs` accordingly.
+## Premium Local Storage Intelligence
 
-### Important current limitations
-- This is a development scaffold, not a packaged production build.
-- Python is invoked from the host environment; bundling Python for fully offline installation is a later packaging task.
-- No malware detection, disk surface testing, SMART interpretation, repair, quarantine, or deletion is implemented yet.
-- The C folder is a scaffold only and is not compiled or invoked.
-- Diagnostic output is informational and must not be treated as a definitive hardware or security verdict.
+See [docs/LOCAL_STORAGE_INTELLIGENCE.md](docs/LOCAL_STORAGE_INTELLIGENCE.md) for the privacy model, safety controls and Premium build instructions.
 
-### Build sequence
-1. Application shell and system dashboard (current)
-2. Physical drive inventory and read-only health signals
-3. Explicitly initiated local threat scanning with explainable findings
-4. Diagnostic history and exportable reports
-5. Offline packaging, permissions review, and test coverage
+The storage scanner runs entirely in Rust on the local device. It categorizes files without AI, computes SHA-256 hashes locally for exact duplicate detection, reports storage analytics, and moves user-approved files to the system Trash / Recycle Bin. It does not upload files or file contents. Gemini is not required.
 
-**Safety rule:** diagnostics remain read-only by default. Any future repair or quarantine action must require an explicit technician confirmation.
+## Existing limitations
+
+This remains a development scaffold. Python is invoked from the host environment; fully offline Python packaging is a later task. Hardware diagnostics are informational, not a definitive health or security verdict.
