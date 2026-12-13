@@ -5,15 +5,24 @@ use std::{
     fs::{self, File},
     io::Read,
     path::{Component, Path, PathBuf},
-    sync::Mutex,
+    sync::{atomic::{AtomicBool, Ordering}, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 use walkdir::WalkDir;
 
 #[derive(Default)]
 pub struct StorageState {
     last_scan: Mutex<Option<ScanSnapshot>>,
+    cancel_scan: AtomicBool,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanProgress {
+    pub entries_visited: usize,
+    pub files_hashed: usize,
+    pub current_name: String,
 }
 
 #[derive(Clone)]
@@ -82,6 +91,7 @@ pub fn storage_feature_status() -> bool {
 pub fn scan_storage_directory(
     path: String,
     state: State<'_, StorageState>,
+    app: AppHandle,
 ) -> Result<StorageScanResult, String> {
     ensure_premium()?;
     let requested = PathBuf::from(path.trim());
@@ -93,12 +103,19 @@ pub fn scan_storage_directory(
         return Err("The selected location is not a folder.".into());
     }
 
+    state.cancel_scan.store(false, Ordering::Relaxed);
+    let mut entries_visited = 0usize;
     let mut files = Vec::new();
     let mut scanned = HashMap::new();
     let mut hash_groups: HashMap<String, Vec<usize>> = HashMap::new();
     let mut skipped = 0usize;
 
     for entry in WalkDir::new(&root).follow_links(false).into_iter() {
+        if state.cancel_scan.load(Ordering::Relaxed) {
+            let _ = app.emit("storage-scan-cancelled", ());
+            return Err("Storage scan cancelled. No cleanup action was performed.".into());
+        }
+        entries_visited += 1;
         let entry = match entry {
             Ok(value) => value,
             Err(_) => { skipped += 1; continue; }
@@ -140,6 +157,13 @@ pub fn scan_storage_directory(
             sha256: digest,
             duplicate_group: None,
         });
+        if entries_visited % 128 == 0 {
+            let _ = app.emit("storage-scan-progress", ScanProgress {
+                entries_visited,
+                files_hashed: files.len(),
+                current_name: name_for_progress(&file_path),
+            });
+        }
     }
 
     let mut duplicate_files = 0usize;
@@ -175,13 +199,23 @@ pub fn scan_storage_directory(
         media: count("media"),
         skipped_entries: skipped,
     };
+    let _ = app.emit("storage-scan-progress", ScanProgress {
+        entries_visited, files_hashed: files.len(), current_name: "Finalising results".into()
+    });
     let scanned_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
     *state.last_scan.lock().map_err(|_| "Storage scan state is unavailable.".to_string())? =
         Some(ScanSnapshot { root: root.clone(), files: scanned });
 
+    let _ = app.emit("storage-scan-complete", ());
     Ok(StorageScanResult {
         root: root.to_string_lossy().to_string(), scanned_at, summary, files
     })
+}
+
+#[tauri::command]
+pub fn cancel_storage_scan(state: State<'_, StorageState>) -> bool {
+    state.cancel_scan.store(true, Ordering::Relaxed);
+    true
 }
 
 #[tauri::command]
@@ -243,6 +277,10 @@ pub fn move_storage_files_to_trash(
 fn ensure_premium() -> Result<(), String> {
     if cfg!(feature = "premium-storage") { Ok(()) }
     else { Err("Local Storage Intelligence is a Premium feature.".into()) }
+}
+
+fn name_for_progress(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().to_string()
 }
 
 fn hash_file(path: &Path) -> Result<String, String> {
