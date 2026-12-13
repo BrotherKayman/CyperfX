@@ -477,7 +477,7 @@ mod tests {
         }
         let snapshot = ScanSnapshot { root: PathBuf::from("C:/test"), files };
         let all_selected: HashSet<String> = ["C:/test/a.bin", "C:/test/b.bin"]
-            .into_iter().map(str::to_string).collect();
+            .into_iter().map(|path| path.to_string()).collect();
         let retained = duplicate_paths_to_retain(&snapshot, &all_selected);
         assert_eq!(retained.len(), 1);
         assert!(retained.contains("C:/test/a.bin"));
