@@ -48,7 +48,11 @@ export default function App() {
     finally { setScanBusy(false); }
   }
   const visibleFiles = useMemo(() => (scan?.files ?? []).filter(file =>
-    (category === "all" || file.category === category) &&
+    (category === "all" ||
+      (category === "duplicates" && file.flags.includes("duplicate")) ||
+      (category === "large" && file.flags.includes("large-file")) ||
+      (category === "review" && file.flags.some(flag => flag.endsWith("-review") || flag === "duplicate")) ||
+      file.category === category) &&
     (file.name.toLowerCase().includes(query.toLowerCase()) || file.path.toLowerCase().includes(query.toLowerCase()))
   ), [scan, category, query]);
   const selectedBytes = (scan?.files ?? []).filter(f=>selected.includes(f.path)).reduce((sum,f)=>sum+f.sizeBytes,0);
@@ -131,7 +135,11 @@ function StorageView(props:{premium:boolean;scan:StorageScan|null;scanError:stri
         <Metric icon={<Clock3/>} label="Temporary files" value={scan.summary.temporaryFiles.toLocaleString()} detail="Review before cleanup" percent={0}/>
       </section>
       <section className="category-strip">
-        {(["all","document","media","archive","installer","temporary","other"] as const).map((c)=><button key={c} className={category===c?"category-chip selected":"category-chip"} onClick={()=>setCategory(c)}>{c==="all"?"All files":c[0].toUpperCase()+c.slice(1)} <b>{c==="all"?scan.files.length:scan.files.filter(f=>f.category===c).length}</b></button>)}
+        {(["all","duplicates","large","review","document","media","archive","installer","temporary","other"] as const).map((c)=>{
+          const count = c==="all" ? scan.files.length : c==="duplicates" ? scan.summary.duplicateFiles : c==="large" ? scan.summary.largeFiles : c==="review" ? scan.files.filter(f=>f.flags.some(flag=>flag.endsWith("-review")||flag==="duplicate")).length : scan.files.filter(f=>f.category===c).length;
+          const label = c==="all" ? "All files" : c==="large" ? "Large files" : c==="review" ? "Review candidates" : c==="duplicates" ? "Duplicates" : c[0].toUpperCase()+c.slice(1);
+          return <button key={c} className={category===c?"category-chip selected":"category-chip"} onClick={()=>setCategory(c)}>{label} <b>{count}</b></button>;
+        })}
       </section>
       <section className="panel file-panel">
         <div className="file-toolbar"><div><span className="eyebrow">DISCOVERED FILES</span><h2>{visibleFiles.length.toLocaleString()} results</h2></div><div className="file-tools"><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search file names or paths"/></div><button className="select-button" onClick={toggleVisible}>Select visible</button></div></div>
