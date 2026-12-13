@@ -63,6 +63,7 @@ pub struct StorageSummary {
     pub archives: usize,
     pub documents: usize,
     pub media: usize,
+    pub review_candidates: usize,
     pub skipped_entries: usize,
 }
 
@@ -139,6 +140,19 @@ pub fn scan_storage_directory(
         if category == "temporary" { flags.push("temporary-review".to_string()); }
         if category == "installer" { flags.push("installer-review".to_string()); }
         if category == "archive" { flags.push("archive-review".to_string()); }
+        let extension = file_path.extension().and_then(|v| v.to_str()).unwrap_or("").to_lowercase();
+        if ["bak", "backup", "old", "orig", "swp", "swo", "save", "disabled"].contains(&extension.as_str()) {
+            flags.push("backup-review".to_string());
+            flags.push("review-candidate".to_string());
+        }
+        let age_seconds = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs().saturating_sub(modified);
+        if modified > 0 && age_seconds > 365 * 24 * 60 * 60 {
+            flags.push("stale-file".to_string());
+            flags.push("review-candidate".to_string());
+        }
+        if !flags.is_empty() && flags.iter().any(|flag| flag.ends_with("-review")) {
+            flags.push("review-candidate".to_string());
+        }
         if name.starts_with('.') { flags.push("hidden".to_string()); }
 
         let digest = hash_file_with_cancel(&file_path, Some(&state.cancel_scan)).ok();
@@ -178,6 +192,7 @@ pub fn scan_storage_directory(
             for index in indexes {
                 files[index].duplicate_group = Some(hash.clone());
                 files[index].flags.push("duplicate".into());
+                files[index].flags.push("review-candidate".into());
                 duplicate_files += 1;
                 if keep_one {
                     keep_one = false;
@@ -201,6 +216,7 @@ pub fn scan_storage_directory(
         archives: count("archive"),
         documents: count("document"),
         media: count("media"),
+        review_candidates: files.iter().filter(|f| f.flags.iter().any(|flag| flag == "review-candidate")).count(),
         skipped_entries: skipped,
     };
     let _ = app.emit("storage-scan-progress", ScanProgress {
