@@ -342,6 +342,47 @@ mod tests {
         assert_eq!(classify(Path::new("Media/movie.mp4"), 12), "media");
         assert_eq!(classify(Path::new("Temp/cache.bin"), 12), "temporary");
         assert_eq!(classify(Path::new("Backups/archive.zip"), 12), "archive");
+        assert_eq!(classify(Path::new("Downloads/SETUP.MSI"), 12), "installer");
+    }
+
+    #[test]
+    fn cancellation_interrupts_hashing() {
+        use std::sync::atomic::AtomicBool;
+        let cancel = AtomicBool::new(true);
+        let result = hash_file_with_cancel(Path::new("this-file-does-not-need-to-exist"), Some(&cancel));
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("cancelled"));
+    }
+
+    #[test]
+    fn duplicate_fingerprints_match_for_identical_content() {
+        use std::io::Write;
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path_a = std::env::temp_dir().join(format!("cyperfx-duplicate-a-{unique}.tmp"));
+        let path_b = std::env::temp_dir().join(format!("cyperfx-duplicate-b-{unique}.tmp"));
+        let mut a = File::create(&path_a).unwrap();
+        let mut b = File::create(&path_b).unwrap();
+        a.write_all(b"same local file content").unwrap();
+        b.write_all(b"same local file content").unwrap();
+        drop(a);
+        drop(b);
+        assert_eq!(hash_file(&path_a).unwrap(), hash_file(&path_b).unwrap());
+        let _ = fs::remove_file(path_a);
+        let _ = fs::remove_file(path_b);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn protects_windows_system_root() {
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            assert!(is_protected_path(&PathBuf::from(root).join("System32")));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn protects_linux_etc_tree() {
+        assert!(is_protected_path(Path::new("/etc/passwd")));
     }
 }
 
